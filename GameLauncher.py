@@ -534,9 +534,9 @@ class App(tk.Tk):
         cv = self.cv
         cv.create_rectangle(20, 22, 520, 120, fill=INK, outline=RED, width=3)
         cv.create_rectangle(26, 28, 514, 114, outline=TEAL, width=1)
-        cv.create_text(44, 58, text="CASE FILES", anchor="w", fill="#4a1f55", font=self.f(26))
-        cv.create_text(40, 54, text="CASE FILES", anchor="w", fill=MAGENTA, font=self.f(26))
-        cv.create_text(42, 96, text="QUEER GAMES 1986-2012  //  FOR ALEXA", anchor="w",
+        cv.create_text(44, 64, text="CASE FILES", anchor="w", fill="#4a1f55", font=self.f(26))
+        cv.create_text(40, 60, text="CASE FILES", anchor="w", fill=MAGENTA, font=self.f(26))
+        cv.create_text(42, 100, text="QUEER GAMES 1985-1995  //  FOR ALEXA", anchor="w",
                        fill=TEAL, font=self.f(9))
         cv.create_rectangle(0, BANNER_H + 2, W, BANNER_H + 30, fill=NIGHT, width=0)
         self.tag = cv.create_text(20, BANNER_H + 16, text="", anchor="w", fill=PAPER,
