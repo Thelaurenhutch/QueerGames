@@ -38,13 +38,19 @@ jobs:
           New-Item -ItemType Directory dl | Out-Null
 
           function Get-Asset($repo, $pattern) {
-            $rel = gh api "repos/$repo/releases/latest" | ConvertFrom-Json
-            $a = $rel.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
-            if (-not $a) { Write-Host "Assets in $repo $($rel.tag_name):"; $rel.assets.name; throw "No asset matching $pattern" }
-            Write-Host "$repo -> $($a.name)"
-            $out = "dl\$($a.name)"
-            Invoke-WebRequest $a.browser_download_url -OutFile $out
-            return $out
+            $rels = gh api "repos/$repo/releases?per_page=15" | ConvertFrom-Json
+            foreach ($rel in $rels) {
+              if ($rel.prerelease -or $rel.draft) { continue }
+              $a = $rel.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
+              if ($a) {
+                Write-Host "$repo $($rel.tag_name) -> $($a.name)"
+                $out = "dl\$($a.name)"
+                Invoke-WebRequest $a.browser_download_url -OutFile $out
+                return $out
+              }
+            }
+            Write-Host "Assets in newest $repo release:"; $rels[0].assets.name
+            throw "No asset matching $pattern in $repo"
           }
 
           # DOSBox-X (Visual Studio build, 64-bit, SDL2)
