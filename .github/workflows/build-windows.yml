@@ -1,0 +1,31 @@
+name: Build Windows launcher
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build GameLauncher.exe
+        run: |
+          pip install pyinstaller
+          pyinstaller --onefile --noconsole --name GameLauncher --add-data "assets;assets" GameLauncher.py
+      - name: Assemble drive kit
+        shell: pwsh
+        run: |
+          $kit = "CaseFiles"
+          New-Item -ItemType Directory $kit | Out-Null
+          Copy-Item dist\GameLauncher.exe $kit\
+          Copy-Item -Recurse assets, dosbox, minivmac, games, saves $kit\
+          Copy-Item README.md $kit\
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CaseFiles-Windows
+          path: CaseFiles
