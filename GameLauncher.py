@@ -441,7 +441,7 @@ class App(tk.Tk):
         cv.create_rectangle(26, 28, 514, 114, outline=TEAL, width=1)
         cv.create_text(44, 52, text="CASE FILES", anchor="w", fill="#5c0f35", font=self.f(26))
         cv.create_text(40, 48, text="CASE FILES", anchor="w", fill=MAGENTA, font=self.f(26))
-        cv.create_text(42, 92, text="QUEER GAMES 1986-2004  //  FOR ALEXA", anchor="w",
+        cv.create_text(42, 92, text="QUEER GAMES 1986-2012  //  FOR ALEXA", anchor="w",
                        fill=TEAL, font=self.f(9))
         # tagline strip
         cv.create_rectangle(0, BANNER_H + 2, W, BANNER_H + 36, fill=NIGHT, width=0)
