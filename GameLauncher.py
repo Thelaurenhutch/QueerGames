@@ -128,6 +128,8 @@ def guess_exe(folder):
         for f in files:
             stem, ext = os.path.splitext(f)
             ext = ext.lower()
+            if f.startswith("._"):
+                continue    # macOS metadata files left on exFAT drives
             if ext in (".exe", ".com", ".bat") and stem.lower() not in SKIP_EXES:
                 score = depth * 10 + {".exe": 0, ".com": 1, ".bat": 2}[ext]
                 if stem.lower() in os.path.basename(folder).lower().replace(" ", ""):
@@ -532,9 +534,9 @@ class App(tk.Tk):
         cv = self.cv
         cv.create_rectangle(20, 22, 520, 120, fill=INK, outline=RED, width=3)
         cv.create_rectangle(26, 28, 514, 114, outline=TEAL, width=1)
-        cv.create_text(44, 52, text="CASE FILES", anchor="w", fill="#4a1f55", font=self.f(26))
-        cv.create_text(40, 48, text="CASE FILES", anchor="w", fill=MAGENTA, font=self.f(26))
-        cv.create_text(42, 92, text="QUEER GAMES 1986-2012  //  FOR ALEXA", anchor="w",
+        cv.create_text(44, 58, text="CASE FILES", anchor="w", fill="#4a1f55", font=self.f(26))
+        cv.create_text(40, 54, text="CASE FILES", anchor="w", fill=MAGENTA, font=self.f(26))
+        cv.create_text(42, 96, text="QUEER GAMES 1986-2012  //  FOR ALEXA", anchor="w",
                        fill=TEAL, font=self.f(9))
         cv.create_rectangle(0, BANNER_H + 2, W, BANNER_H + 30, fill=NIGHT, width=0)
         self.tag = cv.create_text(20, BANNER_H + 16, text="", anchor="w", fill=PAPER,
@@ -697,7 +699,7 @@ class App(tk.Tk):
         if not g:
             cv.itemconfig(self.d_hint, text="")
             title = "NO SUSPECTS" if not self.games else "NO MATCH"
-            cv.create_text(x, py0 + 34, text=title, anchor="nw", fill=MAGENTA,
+            cv.create_text(x, py0 + 38, text=title, anchor="nw", fill=MAGENTA,
                            font=self.f(11), tags="detail")
             if not self.games:
                 self.draw_block(x, py0 + 66, self.wrap(f"Put each game in its own folder in: {GAMES_DIR}", 7, width),
@@ -731,7 +733,7 @@ class App(tk.Tk):
         cv.itemconfig(self.d_hint, text=hint)
 
         tsize = self.fit_size(g["name"].upper(), width, (11, 10, 9, 8))
-        y = py0 + 32
+        y = py0 + 38
         cv.create_text(x, y, text=g["name"].upper(), anchor="nw", fill=MAGENTA,
                        font=self.f(tsize), tags="detail")
         y += 26
