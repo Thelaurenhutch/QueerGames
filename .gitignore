@@ -5,6 +5,10 @@ __pycache__/
 saves/*
 !saves/README.txt
 dosbox/*
+otvdm/*
+!otvdm/*.txt
+caprice32/*
+!caprice32/*.txt
 !dosbox/*.txt
 minivmac/*
 !minivmac/*.txt

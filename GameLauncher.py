@@ -17,6 +17,8 @@ game.json (all optional):
 types:
   "dos"      runs in DOSBox-X, with a per-game save state file in saves/<game>/state.sav
   "windows"  runs natively (uses the game's own save system)
+  "win16"    Windows 3.x game, runs through winevdm/otvdm (otvdm/ folder)
+  "cpc"      Amstrad CPC, runs in Caprice32. game.json: "disk": "game.dsk", "run": "run\"game"
   "mac"      runs in Mini vMac. game.json needs "disks": ["System.dsk", "Caper.dsk"]
              (disk images in the game folder; vMac.ROM goes in the minivmac folder)
   "url"      opens a link (optional fallback)
@@ -47,6 +49,8 @@ DOSBOX_CANDIDATES = [os.path.join(BASE, "dosbox", n)
                      for n in ("dosbox-x.exe", "dosbox.exe", "dosbox-x", "dosbox")]
 MINIVMAC_CANDIDATES = [os.path.join(BASE, "minivmac", n)
                        for n in ("Mini vMac.exe", "minivmac.exe", "minivmac")]
+OTVDM_CANDIDATES = [os.path.join(BASE, "otvdm", n) for n in ("otvdmw.exe", "otvdm.exe")]
+CPC_CANDIDATES = [os.path.join(BASE, "caprice32", n) for n in ("cap32.exe", "cap32")]
 FONT_FILE = next((p for p in (os.path.join(BASE, "assets", "PressStart2P-Regular.ttf"),
                               os.path.join(BUNDLE, "assets", "PressStart2P-Regular.ttf"))
                   if os.path.isfile(p)), None)
@@ -155,6 +159,10 @@ def find_minivmac():
     return next((p for p in MINIVMAC_CANDIDATES if os.path.isfile(p)), None)
 
 
+def find_first(cands):
+    return next((p for p in cands if os.path.isfile(p)), None)
+
+
 def save_dir(game):
     d = os.path.join(SAVES_DIR, os.path.basename(game["folder"]))
     os.makedirs(d, exist_ok=True)
@@ -188,6 +196,29 @@ def launch(game):
         if not game.get("url"):
             raise RuntimeError('Add a "url" to game.json.')
         webbrowser.open(game["url"])
+        return
+
+    if kind == "win16":
+        otvdm = find_first(OTVDM_CANDIDATES)
+        if not otvdm:
+            raise RuntimeError("winevdm not found.\nPut otvdmw.exe in the 'otvdm' folder.")
+        exe_path = os.path.join(game["folder"], game.get("exe") or "")
+        if not os.path.isfile(exe_path):
+            raise RuntimeError(f"Launch file not found:\n{exe_path}")
+        subprocess.Popen([otvdm, exe_path], cwd=os.path.dirname(exe_path))
+        return
+
+    if kind == "cpc":
+        cap = find_first(CPC_CANDIDATES)
+        if not cap:
+            raise RuntimeError("Caprice32 not found.\nPut cap32.exe in the 'caprice32' folder.")
+        disk = os.path.join(game["folder"], game.get("disk", ""))
+        if not os.path.isfile(disk):
+            raise RuntimeError(f"Disk image not found:\n{disk}")
+        cmd = [cap, disk]
+        if game.get("run"):
+            cmd += ["-a", game["run"]]
+        subprocess.Popen(cmd, cwd=os.path.dirname(cap))
         return
 
     if kind == "mac":
@@ -229,7 +260,10 @@ def launch(game):
         cmd += ["-conf", sconf]
     if game.get("conf"):
         cmd += ["-conf", os.path.join(folder, game["conf"])]
-    cmd += ["-c", f'mount c "{folder}"', "-c", "c:"]
+    cmd += ["-c", f'mount c "{folder}"']
+    if game.get("cd"):
+        cmd += ["-c", f'imgmount d "{os.path.join(folder, game["cd"])}" -t iso']
+    cmd += ["-c", "c:"]
     if sub:
         cmd += ["-c", f"cd \\{sub}"]
     cmd += ["-c", f"{fname} {args}".strip(), "-c", "exit"]
@@ -559,6 +593,7 @@ class App(tk.Tk):
                                f"Put each game in its own folder in:\n\n{GAMES_DIR}")
             return
         kind = {"dos": "DOS (DOSBOX-X)", "windows": "WINDOWS", "mac": "MAC (MINI VMAC)",
+                "win16": "WINDOWS 3.1 (WINEVDM)", "cpc": "AMSTRAD CPC (CAPRICE32)",
                 "url": "BROWSER"}.get(
             g["type"].lower(), g["type"].upper())
         lines = []
@@ -567,7 +602,7 @@ class App(tk.Tk):
         if g.get("genre"):
             lines.append(f"GENRE .... {g['genre']}")
         lines.append(f"RUNS ON .. {kind}")
-        if g["type"].lower() in ("dos", "windows"):
+        if g["type"].lower() in ("dos", "windows", "win16"):
             lines.append(f"EVIDENCE . {g.get('exe') or '(not found)'}")
         k = g["type"].lower()
         if k == "dos":
@@ -581,8 +616,10 @@ class App(tk.Tk):
                 hint = "SAVE ANYTIME: Capture > Save state"
         elif k == "mac":
             hint = "Progress saves inside the disk image."
-        elif k == "windows":
+        elif k in ("windows", "win16"):
             hint = "Use the game's own save menu."
+        elif k == "cpc":
+            hint = ""
         else:
             hint = ""
         if g.get("notes"):

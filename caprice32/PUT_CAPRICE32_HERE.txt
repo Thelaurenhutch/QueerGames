@@ -1,0 +1,1 @@
+Caprice32 (cap32.exe) goes here. The GitHub build downloads it automatically.

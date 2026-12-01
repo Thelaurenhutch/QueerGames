@@ -8,23 +8,76 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
       - name: Build GameLauncher.exe
         run: |
           pip install pyinstaller
           pyinstaller --onefile --noconsole --name GameLauncher --add-data "assets;assets" GameLauncher.py
+
       - name: Assemble drive kit
         shell: pwsh
         run: |
           $kit = "CaseFiles"
           New-Item -ItemType Directory $kit | Out-Null
           Copy-Item dist\GameLauncher.exe $kit\
-          Copy-Item -Recurse assets, dosbox, minivmac, games, saves $kit\
+          Copy-Item -Recurse assets, dosbox, minivmac, otvdm, caprice32, games, saves $kit\
           Copy-Item README.md $kit\
+
+      - name: Download emulators
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $kit = "CaseFiles"
+          New-Item -ItemType Directory dl | Out-Null
+
+          function Get-Asset($repo, $pattern) {
+            $rel = gh api "repos/$repo/releases/latest" | ConvertFrom-Json
+            $a = $rel.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
+            if (-not $a) { Write-Host "Assets in $repo $($rel.tag_name):"; $rel.assets.name; throw "No asset matching $pattern" }
+            Write-Host "$repo -> $($a.name)"
+            $out = "dl\$($a.name)"
+            Invoke-WebRequest $a.browser_download_url -OutFile $out
+            return $out
+          }
+
+          # DOSBox-X (Visual Studio build, 64-bit, SDL2)
+          $z = Get-Asset "joncampbell123/dosbox-x" "vsbuild-win64.*\.zip$"
+          Expand-Archive $z dl\dbx -Force
+          $exe = Get-ChildItem dl\dbx -Recurse -Filter dosbox-x.exe | Where-Object { $_.FullName -match "SDL2" -and $_.FullName -match "x64" } | Select-Object -First 1
+          if (-not $exe) { $exe = Get-ChildItem dl\dbx -Recurse -Filter dosbox-x.exe | Select-Object -First 1 }
+          Write-Host "DOSBox-X: $($exe.FullName)"
+          Copy-Item "$($exe.DirectoryName)\*" "$kit\dosbox\" -Recurse -Force
+
+          # winevdm / otvdm (Windows 3.x games)
+          $z = Get-Asset "otya128/winevdm" "\.zip$"
+          Expand-Archive $z dl\otvdm -Force
+          $exe = Get-ChildItem dl\otvdm -Recurse -Filter otvdmw.exe | Select-Object -First 1
+          Write-Host "otvdm: $($exe.FullName)"
+          Copy-Item "$($exe.DirectoryName)\*" "$kit\otvdm\" -Recurse -Force
+
+          # Caprice32 (Amstrad CPC)
+          $z = Get-Asset "ColinPitrat/caprice32" "win.*64.*\.zip$|windows.*\.zip$|win.*\.zip$"
+          Expand-Archive $z dl\cap -Force
+          $exe = Get-ChildItem dl\cap -Recurse -Filter cap32.exe | Select-Object -First 1
+          Write-Host "cap32: $($exe.FullName)"
+          Copy-Item "$($exe.DirectoryName)\*" "$kit\caprice32\" -Recurse -Force
+
+          # Mini vMac (Mac Plus emulator; ROM + system disk NOT included)
+          Invoke-WebRequest "https://www.gryphel.com/d/minivmac/minivmac-36.04/minivmac-36.04-wx64.bin.zip" -OutFile dl\minivmac.zip
+          Expand-Archive dl\minivmac.zip dl\mvm -Force
+          Get-ChildItem dl\mvm -Recurse | ForEach-Object { Write-Host "minivmac: $($_.FullName)" }
+          $exe = Get-ChildItem dl\mvm -Recurse -Filter *.exe | Select-Object -First 1
+          Copy-Item $exe.FullName "$kit\minivmac\Mini vMac.exe" -Force
+
+          Get-ChildItem $kit -Directory | ForEach-Object { "{0}: {1} files" -f $_.Name, (Get-ChildItem $_.FullName -Recurse -File).Count }
+
       - uses: actions/upload-artifact@v4
         with:
           name: CaseFiles-Windows
