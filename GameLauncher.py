@@ -20,7 +20,9 @@ game.json (all optional):
 types:
   "dos"      runs in DOSBox-X, with a per-game save state file in saves/<game>/state.sav
   "windows"  runs natively (uses the game's own save system)
-  "win16"    Windows 3.x game, runs through winevdm/otvdm (otvdm/ folder)
+  "win16"    Windows 3.x game, runs through winevdm/otvdm (otvdm/ folder).
+             "ini": {"file": "X.INI", "section": "X", "values": {"path": "{folder}"}}
+             recreates the settings file its installer would have made
   "cpc"      Amstrad CPC, runs in Caprice32. game.json: "disk": "game.dsk", "run": "run\"game"
   "mac"      runs in Mini vMac. game.json needs "disks": ["System.dsk", "Caper.dsk"]
              (disk images in the game folder; vMac.ROM goes in the minivmac folder)
@@ -97,16 +99,20 @@ TAGLINES = [
 ]
 
 # ---------------------------------------------------------------- palette
-INK      = "#07060b"
-NIGHT    = "#120e1c"
-SMOKE    = "#2a2438"
-FOG      = "#8b82a3"
-PAPER    = "#ece4f5"
-MAGENTA  = "#ff2e88"
-TEAL     = "#2ee6d6"
-LAMP     = "#f5d78e"
-WINDOW_ON = ("#f5d78e", "#e8b85c", "#ff9ec8")
-RAIN     = "#56607e"
+INK      = "#050b18"
+NIGHT    = "#0a1830"
+SMOKE    = "#1d3a63"
+FOG      = "#7fa6cf"
+PAPER    = "#e6eef8"
+SOFT     = "#b9cfe9"
+MAGENTA  = "#d65fe0"
+TEAL     = "#4cc8f4"      # neon cyan
+RED      = "#e03a3a"
+ORANGE   = "#f2a33a"
+LAMP     = "#f6c46a"
+WINDOW_ON = ("#f6c46a", "#e8743a", "#5fd3f3", "#cfe6f7")
+WINDOW_OFF = "#132a4a"
+RAIN     = "#6f93c8"
 
 W, H = 980, 640
 BANNER_H = 240
@@ -167,6 +173,23 @@ def find_first(cands):
     return next((p for p in cands if os.path.isfile(p)), None)
 
 
+def write_ini(game, dirs):
+    """Recreate settings a Windows 3.x installer would have written (paths follow the drive)."""
+    ini = game.get("ini")
+    if not ini:
+        return
+    folder = game["folder"].rstrip("\\/") + "\\"
+    body = f"[{ini['section']}]\r\n" + "".join(
+        f"{k}={str(v).replace('{folder}', folder)}\r\n" for k, v in ini.get("values", {}).items())
+    for d in dirs:
+        try:
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, ini["file"]), "w", encoding="latin-1") as fh:
+                fh.write(body)
+        except OSError:
+            pass
+
+
 def save_dir(game):
     d = os.path.join(SAVES_DIR, os.path.basename(game["folder"]))
     os.makedirs(d, exist_ok=True)
@@ -209,6 +232,7 @@ def launch(game):
         exe_path = os.path.join(game["folder"], game.get("exe") or "")
         if not os.path.isfile(exe_path):
             raise RuntimeError(f"Launch file not found:\n{exe_path}")
+        write_ini(game, [os.path.join(os.path.dirname(otvdm), "WINDOWS"), game["folder"]])
         subprocess.Popen([otvdm, exe_path], cwd=os.path.dirname(exe_path))
         return
 
@@ -324,8 +348,8 @@ SPRITE = [
     "....bbb..bbb..",
 ]
 SPRITE_COLORS = {
-    "H": "#1a1424", "B": MAGENTA, "h": "#2b1d2e", "s": "#d9a88a",
-    "L": "#e0115f", "c": "#f2e9f7", "C": "#3b3350", "g": "#1f1a2b", "b": "#0d0a12",
+    "H": "#15151d", "B": RED, "h": "#2a1e2c", "s": "#d9a88a",
+    "L": MAGENTA, "c": "#e6eef8", "C": "#2d313f", "g": "#1a1d29", "b": "#0b0c12",
 }
 
 
@@ -337,8 +361,8 @@ class App(tk.Tk):
         self.resizable(False, False)
         self.geometry(f"{W}x{H}")
 
-        pix = family if family in tkfont.families(self) else None
-        self.f = lambda size: (pix, size) if pix else ("Courier New", size + 3, "bold")
+        self.pix = family if family in tkfont.families(self) else None
+        self._fonts = {}
 
         self.games = load_games()
         self.shown = []
@@ -350,6 +374,7 @@ class App(tk.Tk):
         self.draw_city()
         self.draw_lamp_and_detective()
         self.make_rain()
+        self.draw_railing()
         self.draw_title()
         self.build_lower()
 
@@ -366,73 +391,121 @@ class App(tk.Tk):
                 self.lb.see(str(i))
                 break
 
+    # ------------------------------------------------ fonts
+    def f(self, size):
+        return (self.pix, size) if self.pix else ("Courier New", size + 3, "bold")
+
+    def font(self, size):
+        if size not in self._fonts:
+            fam, *rest = self.f(size)
+            self._fonts[size] = tkfont.Font(self, family=fam, size=rest[0],
+                                            weight="bold" if "bold" in rest else "normal")
+        return self._fonts[size]
+
+    def fit_size(self, text, width, sizes=(8, 7, 6)):
+        for sz in sizes:
+            if self.font(sz).measure(text) <= width:
+                return sz
+        return sizes[-1]
+
+    def wrap(self, text, size, width):
+        fnt, out, line = self.font(size), [], ""
+        for word in str(text).split():
+            trial = f"{line} {word}".strip()
+            if fnt.measure(trial) <= width or not line:
+                line = trial
+            else:
+                out.append(line)
+                line = word
+        if line:
+            out.append(line)
+        return out
+
     # ------------------------------------------------ scene
     def draw_city(self):
         cv = self.cv
-        # sky bands (dithered gradient)
-        bands = ["#0b0812", "#100b1a", "#160f22", "#1c132b", "#221733"]
+        bands = ["#06101f", "#091729", "#0c1e36", "#102743", "#143050", "#18395e"]
         bh = BANNER_H // len(bands)
         for i, c in enumerate(bands):
             cv.create_rectangle(0, i * bh, W, (i + 1) * bh + 1, fill=c, width=0)
-        # moon
-        cv.create_rectangle(860, 26, 900, 66, fill="#e9e2c9", width=0)
-        cv.create_rectangle(852, 34, 908, 58, fill="#e9e2c9", width=0)
-        cv.create_rectangle(870, 36, 880, 44, fill="#cfc6a8", width=0)
-        cv.create_rectangle(884, 50, 892, 56, fill="#cfc6a8", width=0)
 
         r = random.Random(1969)
         self.windows = []
-        # back row skyline
-        x = 0
+        # far skyline: tall towers with cyan strip lights
+        x = -20
         while x < W:
-            bw = r.randint(40, 90)
-            top = r.randint(70, 140)
-            cv.create_rectangle(x, top, x + bw, BANNER_H, fill="#18122a", width=0)
-            x += bw + r.randint(0, 6)
-        # front row with windows
+            bw, top = r.randint(50, 110), r.randint(20, 110)
+            cv.create_rectangle(x, top, x + bw, BANNER_H, fill="#11284a", width=0)
+            for wy in range(top + 8, BANNER_H - 40, 10):
+                if r.random() < 0.18:
+                    sx = x + r.randint(4, max(5, bw - 30))
+                    cv.create_rectangle(sx, wy, sx + r.randint(10, 26), wy + 2,
+                                        fill=r.choice(("#2f6fa8", "#5fd3f3", "#3d82c2")), width=0)
+            x += bw + r.randint(0, 8)
+        # near row with lit windows
         x = -10
         while x < W:
-            bw = r.randint(60, 120)
-            top = r.randint(110, 175)
-            cv.create_rectangle(x, top, x + bw, BANNER_H, fill="#0e0a17", width=0)
-            for wy in range(top + 10, BANNER_H - 12, 14):
-                for wx in range(x + 8, x + bw - 10, 14):
-                    lit = r.random() < 0.28
-                    col = r.choice(WINDOW_ON) if lit else "#1d1630"
-                    wid = cv.create_rectangle(wx, wy, wx + 6, wy + 8, fill=col, width=0)
-                    self.windows.append(wid)
+            bw, top = r.randint(60, 120), r.randint(95, 160)
+            cv.create_rectangle(x, top, x + bw, BANNER_H, fill="#0b1c35", width=0)
+            for wy in range(top + 10, BANNER_H - 12, 13):
+                for wx in range(x + 8, x + bw - 10, 13):
+                    lit = r.random() < 0.26
+                    col = r.choice(WINDOW_ON) if lit else WINDOW_OFF
+                    self.windows.append(cv.create_rectangle(wx, wy, wx + 5, wy + 7,
+                                                            fill=col, width=0))
             x += bw + r.randint(2, 10)
 
-        # neon sign on a building
-        cv.create_rectangle(560, 128, 690, 158, fill=INK, outline=SMOKE, width=2)
-        self.neon = cv.create_text(625, 143, text="DYKE NOIR", fill=MAGENTA, font=self.f(10))
-        # street
-        cv.create_rectangle(0, BANNER_H - 6, W, BANNER_H, fill="#2a2438", width=0)
-        cv.create_line(0, BANNER_H, W, BANNER_H, fill=MAGENTA, width=2)
+        # cyan fog rolling between the buildings
+        for i in range(18):
+            fx = -40 + i * 60 + r.randint(-15, 15)
+            fy = r.randint(168, 196)
+            cv.create_oval(fx, fy, fx + r.randint(90, 150), fy + r.randint(28, 46),
+                           fill=r.choice(("#2a8cc9", "#3aa7de", "#4cc8f4")),
+                           stipple=r.choice(("gray50", "gray25")), outline="")
+
+        # hanging neon sign
+        sx0, sy0, sx1, sy1 = 560, 34, 760, 84
+        cv.create_line(sx0 + 20, 0, sx0 + 20, sy0, fill="#3b4f6e", width=2)
+        cv.create_line(sx1 - 20, 0, sx1 - 20, sy0, fill="#3b4f6e", width=2)
+        cv.create_rectangle(sx0 - 6, sy0 - 6, sx1 + 6, sy1 + 6, fill=MAGENTA, stipple="gray12",
+                            outline="")
+        cv.create_rectangle(sx0, sy0, sx1, sy1, fill="#1a0f2a", outline=MAGENTA, width=3)
+        cv.create_rectangle(sx0 + 5, sy0 + 5, sx1 - 5, sy1 - 5, outline="#7a3a86", width=1)
+        self.neon = cv.create_text((sx0 + sx1) // 2, (sy0 + sy1) // 2, text="DYKE NOIR",
+                                   fill="#f0a8f6", font=self.f(13))
 
     def draw_lamp_and_detective(self):
         cv = self.cv
-        lx = 770
-        # light cone (stippled for that dithered look)
+        lx = 790
         cv.create_polygon(lx + 10, 92, lx - 60, BANNER_H - 6, lx + 110, BANNER_H - 6,
                           fill=LAMP, stipple="gray12", outline="")
-        cv.create_rectangle(lx + 6, 88, lx + 12, BANNER_H - 6, fill="#1b1726", width=0)  # pole
-        cv.create_rectangle(lx - 6, 80, lx + 24, 92, fill="#1b1726", width=0)            # head
+        cv.create_rectangle(lx + 6, 88, lx + 12, BANNER_H - 6, fill="#14243d", width=0)
+        cv.create_rectangle(lx - 6, 80, lx + 24, 92, fill="#14243d", width=0)
+        cv.create_line(lx - 6, 80, lx + 24, 80, fill=RED, width=1)
         self.bulb = cv.create_rectangle(lx, 92, lx + 18, 96, fill=LAMP, width=0)
-        cv.create_rectangle(lx - 4, BANNER_H - 12, lx + 22, BANNER_H - 6, fill="#1b1726", width=0)
 
-        # detective sprite
         px = 5
-        ox, oy = 800, BANNER_H - 6 - len(SPRITE) * px
+        ox, oy = 830, BANNER_H - 6 - len(SPRITE) * px
         for ry, row in enumerate(SPRITE):
             for rx, ch in enumerate(row):
                 if ch != ".":
                     cv.create_rectangle(ox + rx * px, oy + ry * px,
                                         ox + rx * px + px, oy + ry * px + px,
                                         fill=SPRITE_COLORS[ch], width=0)
+        # red rim light down the coat edge, like the reference
+        for ry, row in enumerate(SPRITE):
+            if ry < 3 or "C" not in row:
+                continue
+            last = row.rstrip(".")
+            rx = len(last) - 1
+            cv.create_rectangle(ox + rx * px + px - 1, oy + ry * px,
+                                ox + rx * px + px + 1, oy + ry * px + px, fill=RED, width=0)
+        cv.create_rectangle(ox, oy + 3 * px, ox + 13 * px, oy + 3 * px + 1, fill=RED, width=0)
         # cigarette + ember
-        cv.create_rectangle(ox + 1 * px, oy + 7 * px, ox + 3 * px, oy + 7 * px + 2, fill="#f2e9f7", width=0)
-        self.ember = cv.create_rectangle(ox, oy + 7 * px, ox + 3, oy + 7 * px + 3, fill="#ff6a2b", width=0)
+        cv.create_rectangle(ox + 1 * px, oy + 7 * px, ox + 3 * px, oy + 7 * px + 2,
+                            fill="#e6eef8", width=0)
+        self.ember = cv.create_rectangle(ox, oy + 7 * px, ox + 3, oy + 7 * px + 3,
+                                         fill=ORANGE, width=0)
         self.smoke = [cv.create_rectangle(0, 0, 0, 0, fill=FOG, width=0, stipple="gray50")
                       for _ in range(5)]
         self.smoke_origin = (ox, oy + 7 * px)
@@ -440,52 +513,62 @@ class App(tk.Tk):
 
     def make_rain(self):
         self.drops = []
-        for _ in range(140):
+        for _ in range(160):
             x, y = self.rng.randint(0, W), self.rng.randint(0, BANNER_H)
-            ln = self.rng.randint(6, 14)
-            self.drops.append([self.cv.create_line(x, y, x - 2, y + ln, fill=RAIN), x, y, ln])
+            ln = self.rng.randint(6, 16)
+            self.drops.append([self.cv.create_line(x, y, x - 1, y + ln, fill=RAIN), x, y, ln])
+
+    def draw_railing(self):
+        cv = self.cv
+        y0 = BANNER_H - 30
+        for x in range(0, W, 70):
+            cv.create_rectangle(x, y0, x + 5, BANNER_H - 6, fill="#5d86b8", width=0)
+        cv.create_rectangle(0, y0, W, y0 + 4, fill="#7fa6cf", width=0)
+        cv.create_rectangle(0, y0 + 12, W, y0 + 15, fill="#5d86b8", width=0)
+        cv.create_rectangle(0, BANNER_H - 6, W, BANNER_H, fill="#14243d", width=0)
+        cv.create_line(0, BANNER_H, W, BANNER_H, fill=RED, width=2)
 
     def draw_title(self):
         cv = self.cv
-        cv.create_rectangle(20, 22, 520, 120, fill=INK, outline=MAGENTA, width=3)
+        cv.create_rectangle(20, 22, 520, 120, fill=INK, outline=RED, width=3)
         cv.create_rectangle(26, 28, 514, 114, outline=TEAL, width=1)
-        cv.create_text(44, 52, text="CASE FILES", anchor="w", fill="#5c0f35", font=self.f(26))
+        cv.create_text(44, 52, text="CASE FILES", anchor="w", fill="#4a1f55", font=self.f(26))
         cv.create_text(40, 48, text="CASE FILES", anchor="w", fill=MAGENTA, font=self.f(26))
         cv.create_text(42, 92, text="QUEER GAMES 1986-2012  //  FOR ALEXA", anchor="w",
                        fill=TEAL, font=self.f(9))
-        # tagline strip
-        cv.create_rectangle(0, BANNER_H + 2, W, BANNER_H + 36, fill=NIGHT, width=0)
-        self.tag = cv.create_text(20, BANNER_H + 19, text="", anchor="w", fill=PAPER,
+        cv.create_rectangle(0, BANNER_H + 2, W, BANNER_H + 30, fill=NIGHT, width=0)
+        self.tag = cv.create_text(20, BANNER_H + 16, text="", anchor="w", fill=PAPER,
                                   font=self.f(8))
         self.cursor = cv.create_rectangle(0, 0, 0, 0, fill=MAGENTA, width=0)
 
     # ------------------------------------------------ lower half
     def build_lower(self):
         cv = self.cv
-        top = BANNER_H + 48
+        top = BANNER_H + 42
+        bottom = H - 30
 
-        cv.create_text(20, top + 10, text="SEARCH >", anchor="w", fill=TEAL, font=self.f(9))
+        cv.create_text(20, top + 10, text="SEARCH >", anchor="w", fill=TEAL, font=self.f(8))
         self.q = tk.StringVar()
         self.q.trace_add("write", lambda *_: self.refresh())
         ent = tk.Entry(self, textvariable=self.q, bg=NIGHT, fg=PAPER, insertbackground=MAGENTA,
-                       relief="flat", font=self.f(9), highlightthickness=1,
+                       relief="flat", font=self.f(8), highlightthickness=1,
                        highlightbackground=SMOKE, highlightcolor=MAGENTA)
-        cv.create_window(120, top + 10, window=ent, anchor="w", width=240, height=26)
+        cv.create_window(110, top + 10, window=ent, anchor="w", width=250, height=24)
         ent.focus_set()
 
-        # suspect list
-        cv.create_rectangle(18, top + 32, 362, H - 40, outline=TEAL, width=2)
+        cv.create_rectangle(18, top + 30, 362, bottom, outline=TEAL, width=2)
         st = ttk.Style(self)
         st.theme_use("clam")
         st.layout("Case.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
         st.configure("Case.Treeview", background=NIGHT, fieldbackground=NIGHT,
-                     foreground=PAPER, rowheight=30, borderwidth=0, font=self.f(9))
+                     foreground=PAPER, rowheight=28, borderwidth=0, font=self.f(8))
         st.map("Case.Treeview", background=[("selected", MAGENTA)],
                foreground=[("selected", INK)])
         self.lb = ttk.Treeview(self, style="Case.Treeview", show="tree", selectmode="browse")
         self.lb.column("#0", width=320)
-        cv.create_window(24, top + 38, window=self.lb, anchor="nw", width=332,
-                         height=H - 40 - top - 44)
+        cv.create_window(24, top + 36, window=self.lb, anchor="nw", width=332,
+                         height=bottom - top - 42)
+        self.list_w = 300
         self.lb.bind("<<TreeviewSelect>>", lambda _: self.show_details())
         self.lb.bind("<Double-Button-1>", lambda _: self.play())
         self.bind("<Return>", lambda _: self.play())
@@ -493,22 +576,19 @@ class App(tk.Tk):
         self.bind("<Down>", lambda e: self.move(1))
 
         # case file panel
-        px0, py0, px1, py1 = 380, top + 0, W - 20, H - 40
-        cv.create_rectangle(px0, py0, px1, py1, fill=NIGHT, outline=MAGENTA, width=2)
-        cv.create_rectangle(px0, py0, px0 + 150, py0 + 22, fill=MAGENTA, width=0)
-        cv.create_text(px0 + 10, py0 + 11, text="CASE FILE", anchor="w", fill=INK, font=self.f(8))
-        self.d_title = cv.create_text(px0 + 20, py0 + 50, text="", anchor="w", fill=MAGENTA,
-                                      font=self.f(14), width=px1 - px0 - 40)
-        self.d_info = cv.create_text(px0 + 20, py0 + 82, text="", anchor="nw", fill=PAPER,
-                                     font=self.f(8), width=px1 - px0 - 40)
-        self.d_hint = cv.create_text(px0 + 20, py1 - 40, text="", anchor="w", fill=TEAL,
-                                     font=self.f(7), width=px1 - px0 - 250)
+        self.panel = (380, top, W - 20, bottom)
+        px0, py0, px1, py1 = self.panel
+        cv.create_rectangle(px0, py0, px1, py1, fill=NIGHT, outline=RED, width=2)
+        cv.create_rectangle(px0, py0, px0 + 140, py0 + 20, fill=RED, width=0)
+        cv.create_text(px0 + 10, py0 + 10, text="CASE FILE", anchor="w", fill=PAPER,
+                       font=self.f(7))
+        self.d_hint = cv.create_text(px0 + 18, py1 - 34, text="", anchor="w", fill=TEAL,
+                                     font=self.f(6), width=px1 - px0 - 240)
 
-        # play button
-        bx0, by0, bx1, by1 = px1 - 200, py1 - 62, px1 - 20, py1 - 18
+        bx0, by0, bx1, by1 = px1 - 196, py1 - 54, px1 - 16, py1 - 14
         self.btn = cv.create_rectangle(bx0, by0, bx1, by1, fill=MAGENTA, outline=PAPER, width=2)
         self.btn_t = cv.create_text((bx0 + bx1) // 2, (by0 + by1) // 2, text="> OPEN CASE",
-                                    fill=INK, font=self.f(10))
+                                    fill=INK, font=self.f(9))
         for item in (self.btn, self.btn_t):
             cv.tag_bind(item, "<Button-1>", lambda _: self.play())
             cv.tag_bind(item, "<Enter>", lambda _: (cv.itemconfig(self.btn, fill=TEAL),
@@ -516,21 +596,20 @@ class App(tk.Tk):
             cv.tag_bind(item, "<Leave>", lambda _: (cv.itemconfig(self.btn, fill=MAGENTA),
                                                     cv.config(cursor="")))
 
-        self.status = cv.create_text(20, H - 20, text="", anchor="w", fill=FOG, font=self.f(7))
+        self.status = cv.create_text(20, H - 14, text="", anchor="w", fill=FOG, font=self.f(6))
 
     # ------------------------------------------------ animation
     def animate(self):
         for d in self.drops:
             item, x, y, ln = d
-            y += 14
-            x -= 2
+            y += 15
+            x -= 1
             if y > BANNER_H:
                 y = self.rng.randint(-40, 0)
-                x = self.rng.randint(0, W + 40)
+                x = self.rng.randint(0, W + 20)
             d[1], d[2] = x, y
-            self.cv.coords(item, x, y, x - 2, y + ln)
+            self.cv.coords(item, x, y, x - 1, y + ln)
 
-        # smoke rising from the cigarette
         self.smoke_t += 1
         ox, oy = self.smoke_origin
         for i, s in enumerate(self.smoke):
@@ -539,25 +618,26 @@ class App(tk.Tk):
             sy = oy - t * 2
             size = 2 + t // 15
             self.cv.coords(s, sx, sy, sx + size, sy + size)
-        self.cv.itemconfig(self.ember, fill="#ff6a2b" if self.smoke_t % 20 < 14 else "#ffb02b")
+        self.cv.itemconfig(self.ember, fill=ORANGE if self.smoke_t % 20 < 14 else "#ffd27a")
         self.after(40, self.animate)
 
     def flicker(self):
-        # neon buzz
         on = self.rng.random() > 0.12
-        self.cv.itemconfig(self.neon, fill=MAGENTA if on else "#4a1030")
-        # someone in the city turns a light on or off
+        self.cv.itemconfig(self.neon, fill="#f0a8f6" if on else "#5a2a66")
         if self.rng.random() < 0.5:
             w = self.rng.choice(self.windows)
             cur = self.cv.itemcget(w, "fill")
-            self.cv.itemconfig(w, fill="#1d1630" if cur in WINDOW_ON else self.rng.choice(WINDOW_ON))
+            self.cv.itemconfig(w, fill=WINDOW_OFF if cur in WINDOW_ON
+                               else self.rng.choice(WINDOW_ON))
         self.after(self.rng.choice((80, 120, 400, 900)), self.flicker)
 
     def type_tagline(self, n=0):
         text = self.tag_order[self.tag_i % len(self.tag_order)]
+        if n == 0:
+            self.cv.itemconfig(self.tag, font=self.f(self.fit_size(text, W - 70)))
         self.cv.itemconfig(self.tag, text=text[:n])
         x1, y0, x2, y1 = self.cv.bbox(self.tag) or (20, 0, 20, 0)
-        self.cv.coords(self.cursor, x2 + 4, BANNER_H + 13, x2 + 12, BANNER_H + 25)
+        self.cv.coords(self.cursor, x2 + 4, BANNER_H + 10, x2 + 11, BANNER_H + 22)
         if n < len(text):
             self.after(32, self.type_tagline, n + 1)
         else:
@@ -570,10 +650,15 @@ class App(tk.Tk):
         self.shown = [g for g in self.games
                       if term in g["name"].lower()
                       or term in str(g.get("genre", "")).lower()
-                      or term in str(g.get("year", ""))]
+                      or term in str(g.get("year", ""))
+                      or term in str(g.get("trivia", "")).lower()]
         self.lb.delete(*self.lb.get_children())
+        fnt = self.font(8)
         for i, g in enumerate(self.shown):
-            self.lb.insert("", "end", iid=str(i), text="  " + g["name"])
+            name = g["name"]
+            while fnt.measure(name) > self.list_w and len(name) > 4:
+                name = name[:-2].rstrip() + "."
+            self.lb.insert("", "end", iid=str(i), text="  " + name)
         if self.shown:
             self.lb.selection_set("0")
         self.show_details()
@@ -595,49 +680,84 @@ class App(tk.Tk):
         sel = self.lb.selection()
         return self.shown[int(sel[0])] if sel else None
 
+    def draw_block(self, x, y, lines, size, color, step):
+        for ln in lines:
+            self.cv.create_text(x, y, text=ln, anchor="nw", fill=color, font=self.f(size),
+                                tags="detail")
+            y += step
+        return y
+
     def show_details(self):
+        cv = self.cv
+        cv.delete("detail")
+        px0, py0, px1, py1 = self.panel
+        x, width = px0 + 18, px1 - px0 - 36
+        limit = py1 - 62          # keep clear of hint + button
         g = self.selected()
         if not g:
-            self.cv.itemconfig(self.d_hint, text="")
-            self.cv.itemconfig(self.d_title, text="NO SUSPECTS" if not self.games else "NO MATCH")
-            self.cv.itemconfig(self.d_info, text="" if self.games else
-                               f"Put each game in its own folder in:\n\n{GAMES_DIR}")
+            cv.itemconfig(self.d_hint, text="")
+            title = "NO SUSPECTS" if not self.games else "NO MATCH"
+            cv.create_text(x, py0 + 34, text=title, anchor="nw", fill=MAGENTA,
+                           font=self.f(11), tags="detail")
+            if not self.games:
+                self.draw_block(x, py0 + 66, self.wrap(f"Put each game in its own folder in: {GAMES_DIR}", 7, width),
+                                7, PAPER, 14)
             return
+
         kind = {"dos": "DOS (DOSBOX-X)", "windows": "WINDOWS", "mac": "MAC (MINI VMAC)",
-                "win16": "WINDOWS 3.1 (WINEVDM)", "cpc": "AMSTRAD CPC (CAPRICE32)",
-                "url": "BROWSER"}.get(
-            g["type"].lower(), g["type"].upper())
-        lines = []
+                "win16": "WINDOWS 3.1", "cpc": "AMSTRAD CPC",
+                "url": "BROWSER"}.get(g["type"].lower(), g["type"].upper())
+        fields = []
         if g.get("year"):
-            lines.append(f"YEAR ..... {g['year']}")
+            fields.append(("YEAR", str(g["year"])))
         if g.get("genre"):
-            lines.append(f"GENRE .... {g['genre']}")
-        lines.append(f"RUNS ON .. {kind}")
-        if g["type"].lower() in ("dos", "windows", "win16"):
-            lines.append(f"EVIDENCE . {g.get('exe') or '(not found)'}")
+            fields.append(("GENRE", g["genre"]))
+        fields.append(("RUNS ON", kind))
         k = g["type"].lower()
+        hint = ""
         if k == "dos":
             sf = state_file(g)
             if os.path.isfile(sf):
                 ts = datetime.datetime.fromtimestamp(os.path.getmtime(sf)).strftime("%b %d %H:%M")
-                lines.append(f"SAVED .... {ts}")
+                fields.append(("SAVED", ts))
                 hint = "RESUME: Capture menu > Load state"
             else:
-                lines.append("SAVED .... none yet")
+                fields.append(("SAVED", "none yet"))
                 hint = "SAVE ANYTIME: Capture > Save state"
         elif k == "mac":
             hint = "Progress saves inside the disk image."
         elif k in ("windows", "win16"):
             hint = "Use the game's own save menu."
-        elif k == "cpc":
-            hint = ""
-        else:
-            hint = ""
-        if g.get("notes"):
-            lines.append(g["notes"])
-        self.cv.itemconfig(self.d_hint, text=hint)
-        self.cv.itemconfig(self.d_title, text=g["name"].upper())
-        self.cv.itemconfig(self.d_info, text="\n\n".join(lines))
+        cv.itemconfig(self.d_hint, text=hint)
+
+        tsize = self.fit_size(g["name"].upper(), width, (11, 10, 9, 8))
+        y = py0 + 32
+        cv.create_text(x, y, text=g["name"].upper(), anchor="nw", fill=MAGENTA,
+                       font=self.f(tsize), tags="detail")
+        y += 26
+
+        # pick the largest text size where everything fits above the button
+        for size, step in ((8, 16), (7, 14), (6, 12)):
+            notes = self.wrap(g.get("notes", ""), size, width) if g.get("notes") else []
+            trivia = self.wrap(g.get("trivia", ""), size, width) if g.get("trivia") else []
+            need = len(fields) * step + (len(notes) * step + 6 if notes else 0) \
+                + ((len(trivia) + 1) * step + 10 if trivia else 0)
+            if y + need <= limit:
+                break
+
+        for label, val in fields:
+            cv.create_text(x, y, text=f"{label:<8}", anchor="nw", fill=FOG,
+                           font=self.f(size), tags="detail")
+            cv.create_text(x + self.font(size).measure("M" * 9), y, text=val, anchor="nw",
+                           fill=PAPER, font=self.f(size), tags="detail")
+            y += step
+        if notes:
+            y = self.draw_block(x, y + 6, notes, size, SOFT, step)
+        if trivia:
+            y += 10
+            cv.create_text(x, y, text="WHY IT MATTERS", anchor="nw", fill=ORANGE,
+                           font=self.f(size), tags="detail")
+            self.draw_block(x, y + step, trivia, size, PAPER, step)
 
     def play(self):
         g = self.selected()
