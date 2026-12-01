@@ -26,6 +26,7 @@ types:
 
 import datetime
 import json
+import ntpath
 import os
 import random
 import subprocess
@@ -248,7 +249,7 @@ def launch(game):
     dosbox = find_dosbox()
     if not dosbox:
         raise RuntimeError("DOSBox not found.\nPut dosbox.exe in the 'dosbox' folder.")
-    sub, fname = os.path.split(exe.replace("/", "\\"))
+    sub, fname = ntpath.split(exe.replace("/", "\\"))
     cmd = [dosbox]
     if "dosbox-x" in os.path.basename(dosbox).lower():
         # per-game save state file, rewritten each launch so drive letters can change
