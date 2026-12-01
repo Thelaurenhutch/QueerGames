@@ -1,0 +1,1 @@
+Put System.dsk (bootable System 6/7 disk) and Caper.dsk here.

@@ -1,0 +1,14 @@
+build/
+dist/
+*.spec
+__pycache__/
+saves/*
+!saves/README.txt
+dosbox/*
+!dosbox/*.txt
+minivmac/*
+!minivmac/*.txt
+games/**/*
+!games/**/
+!games/**/game.json
+!games/**/*.txt
