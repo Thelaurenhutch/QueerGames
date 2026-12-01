@@ -12,6 +12,9 @@ game.json (all optional):
 {
     "name": "Moonmist", "type": "dos", "exe": "MOONMIST.EXE", "args": "",
     "year": 1986, "genre": "Text adventure", "notes": "...", "conf": "extra.conf",
+    "cd": "GAME.ISO",                    // dos: CD image (.iso/.cue) mounted as D:
+    "drive": "d",                        // dos: start on D: (game runs from the CD)
+    "dosbox": {"gus": {"gus": "true"}},  // dos: extra DOSBox-X settings
     "url": "https://..."     // with "type": "url" opens a link instead (e.g. browser-playable games)
 }
 types:
@@ -237,7 +240,11 @@ def launch(game):
     if not exe:
         raise RuntimeError('No .exe/.com/.bat found. Add "exe" to game.json.')
     exe_path = os.path.join(folder, exe)
-    if not os.path.isfile(exe_path):
+    on_cd = game.get("drive", "c").lower().startswith("d")
+    if on_cd:
+        if not os.path.isfile(os.path.join(folder, game.get("cd", ""))):
+            raise RuntimeError(f"CD image not found:\n{os.path.join(folder, game.get('cd', ''))}")
+    elif not os.path.isfile(exe_path):
         raise RuntimeError(f"Launch file not found:\n{exe_path}")
     args = game.get("args", "")
 
@@ -254,17 +261,20 @@ def launch(game):
     if "dosbox-x" in os.path.basename(dosbox).lower():
         # per-game save state file, rewritten each launch so drive letters can change
         sconf = os.path.join(save_dir(game), "savestate.conf")
+        extra = {k.lower(): dict(v) for k, v in game.get("dosbox", {}).items()}
+        extra.setdefault("dosbox", {}).update({"savefile": state_file(game), "saveremark": "false"})
         with open(sconf, "w", encoding="utf-8") as fh:
-            fh.write("[dosbox]\n"
-                     f"savefile={state_file(game)}\n"
-                     "saveremark=false\n")
+            for section, opts in extra.items():
+                fh.write(f"[{section}]\n")
+                for k, v in opts.items():
+                    fh.write(f"{k}={v}\n")
         cmd += ["-conf", sconf]
     if game.get("conf"):
         cmd += ["-conf", os.path.join(folder, game["conf"])]
     cmd += ["-c", f'mount c "{folder}"']
     if game.get("cd"):
         cmd += ["-c", f'imgmount d "{os.path.join(folder, game["cd"])}" -t iso']
-    cmd += ["-c", "c:"]
+    cmd += ["-c", game.get("drive", "c").lower().rstrip(":") + ":"]
     if sub:
         cmd += ["-c", f"cd \\{sub}"]
     cmd += ["-c", f"{fname} {args}".strip(), "-c", "exit"]
