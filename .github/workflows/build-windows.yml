@@ -54,7 +54,7 @@ jobs:
           }
 
           # DOSBox-X (Visual Studio build, 64-bit, SDL2)
-          $z = Get-Asset "joncampbell123/dosbox-x" "vsbuild-win64.*\.zip$"
+          $z = Get-Asset "joncampbell123/dosbox-x" "^dosbox-x-vsbuild-win64-dosbox-x-v[0-9.]+(-portable)?\.zip$"
           Expand-Archive $z dl\dbx -Force
           $exe = Get-ChildItem dl\dbx -Recurse -Filter dosbox-x.exe | Where-Object { $_.FullName -match "SDL2" -and $_.FullName -match "x64" } | Select-Object -First 1
           if (-not $exe) { $exe = Get-ChildItem dl\dbx -Recurse -Filter dosbox-x.exe | Select-Object -First 1 }
