@@ -27,6 +27,8 @@ types:
   "mac"      runs in Mini vMac. game.json needs "disks": ["System.dsk", "Caper.dsk"]
              (disk images in the game folder; vMac.ROM goes in the minivmac folder)
   "url"      opens a link (optional fallback)
+"guide": "guide_en.txt" adds an EN GUIDE button. Sections start with "== NAME",
+headings with "# ", commands with "> ". A section named WALKTHROUGH gets a spoiler warning.
 """
 
 import datetime
@@ -637,6 +639,19 @@ class App(tk.Tk):
             cv.tag_bind(item, "<Leave>", lambda _: (cv.itemconfig(self.btn, fill=MAGENTA),
                                                     cv.config(cursor="")))
 
+        gx0, gx1 = bx0 - 176, bx0 - 12
+        self.gbtn = cv.create_rectangle(gx0, by0, gx1, by1, fill=TEAL, outline=PAPER, width=2,
+                                        state="hidden")
+        self.gbtn_t = cv.create_text((gx0 + gx1) // 2, (by0 + by1) // 2, text="EN GUIDE",
+                                     fill=INK, font=self.f(16), state="hidden")
+        for item in (self.gbtn, self.gbtn_t):
+            cv.tag_bind(item, "<Button-1>", lambda _: self.open_guide())
+            cv.tag_bind(item, "<Enter>", lambda _: (cv.itemconfig(self.gbtn, fill=ORANGE),
+                                                    cv.config(cursor="hand2")))
+            cv.tag_bind(item, "<Leave>", lambda _: (cv.itemconfig(self.gbtn, fill=TEAL),
+                                                    cv.config(cursor="")))
+        self.guide_x0 = gx0
+
         self.status = cv.create_text(20, H - 14, text="", anchor="w", fill=FOG, font=self.f(8))
 
     # ------------------------------------------------ animation
@@ -737,6 +752,8 @@ class App(tk.Tk):
         g = self.selected()
         if not g:
             cv.itemconfig(self.d_hint, text="")
+            for item in (self.gbtn, self.gbtn_t):
+                cv.itemconfig(item, state="hidden")
             title = "NO SUSPECTS" if not self.games else "NO MATCH"
             cv.create_text(x, py0 + 38, text=title, anchor="nw", fill=MAGENTA,
                            font=self.f(16), tags="detail")
@@ -769,6 +786,11 @@ class App(tk.Tk):
             hint = "Progress saves inside the disk image."
         elif k in ("windows", "win16"):
             hint = "Use the game's own save menu."
+        has_guide = bool(g.get("guide")) and os.path.isfile(os.path.join(g["folder"], g["guide"]))
+        for item in (self.gbtn, self.gbtn_t):
+            cv.itemconfig(item, state="normal" if has_guide else "hidden")
+        if has_guide and not hint:
+            hint = ""
         cv.itemconfig(self.d_hint, text=hint)
 
         tsize = self.fit_size(g["name"].upper(), width, (16, 8))
@@ -799,6 +821,80 @@ class App(tk.Tk):
             cv.create_text(x, y, text="WHY IT MATTERS", anchor="nw", fill=ORANGE,
                            font=self.f(size), tags="detail")
             self.draw_block(x, y + step, trivia, size, PAPER, step)
+
+    def open_guide(self):
+        g = self.selected()
+        if not g or not g.get("guide"):
+            return
+        path = os.path.join(g["folder"], g["guide"])
+        try:
+            with open(path, encoding="utf-8") as fh:
+                raw = fh.read()
+        except OSError as e:
+            messagebox.showerror("No guide", str(e))
+            return
+        sections, cur = [], None
+        for line in raw.splitlines():
+            if line.startswith("== "):
+                cur = [line[3:].strip(), []]
+                sections.append(cur)
+            elif cur is not None:
+                cur[1].append(line)
+        if not sections:
+            sections = [["GUIDE", raw.splitlines()]]
+
+        win = tk.Toplevel(self)
+        win.title(f"English guide - {g['name']}")
+        win.configure(bg=INK)
+        win.geometry("820x600")
+        win.minsize(600, 400)
+
+        bar = tk.Frame(win, bg=INK)
+        bar.pack(fill="x", padx=12, pady=(12, 6))
+        body = tk.Frame(win, bg=NIGHT, highlightthickness=2, highlightbackground=RED)
+        body.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        txt = tk.Text(body, bg=NIGHT, fg=PAPER, font=self.f(8), wrap="word", relief="flat",
+                      padx=16, pady=14, spacing1=4, spacing2=5, spacing3=4, insertwidth=0,
+                      highlightthickness=0, cursor="arrow")
+        sb = tk.Scrollbar(body, command=txt.yview, bg=SMOKE, troughcolor=NIGHT,
+                          activebackground=TEAL, relief="flat", width=14)
+        txt.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        txt.pack(side="left", fill="both", expand=True)
+        txt.tag_configure("h", foreground=MAGENTA, font=self.f(16), spacing1=12, spacing3=6)
+        txt.tag_configure("cmd", foreground=TEAL, lmargin1=24, lmargin2=24)
+        txt.tag_configure("warn", foreground=ORANGE)
+        txt.bind("<MouseWheel>", lambda e: txt.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+        tabs = []
+
+        def show(i):
+            for j, (lbl, name) in enumerate(tabs):
+                lbl.configure(bg=MAGENTA if j == i else NIGHT, fg=INK if j == i else PAPER)
+            title, lines = sections[i]
+            txt.configure(state="normal")
+            txt.delete("1.0", "end")
+            if "WALKTHROUGH" in title.upper():
+                txt.insert("end", "SPOILERS BELOW - the full solution.\n\n", "warn")
+            for ln in lines:
+                if ln.startswith("# "):
+                    txt.insert("end", ln[2:] + "\n", "h")
+                elif ln.startswith("> "):
+                    txt.insert("end", ln[2:] + "\n", "cmd")
+                else:
+                    txt.insert("end", ln + "\n")
+            txt.configure(state="disabled")
+            txt.yview_moveto(0)
+
+        for i, (title, _) in enumerate(sections):
+            lbl = tk.Label(bar, text=f" {title} ", font=self.f(8), bg=NIGHT, fg=PAPER,
+                           padx=8, pady=6, cursor="hand2", highlightthickness=1,
+                           highlightbackground=TEAL)
+            lbl.pack(side="left", padx=(0, 6))
+            lbl.bind("<Button-1>", lambda _e, i=i: show(i))
+            tabs.append((lbl, title))
+        show(0)
+        win.bind("<Escape>", lambda _e: win.destroy())
+        win.focus_set()
 
     def play(self):
         g = self.selected()
