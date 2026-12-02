@@ -192,6 +192,38 @@ def write_ini(game, dirs):
             pass
 
 
+def cue_to_iso(cue_path, progress=None):
+    """Turn a single-track MODE1/2352 .cue/.bin CD into a plain .iso (done once, cached
+    next to the .bin). DOSBox-X on Windows reliably mounts plain ISOs."""
+    folder = os.path.dirname(cue_path)
+    with open(cue_path, encoding="latin-1") as fh:
+        lines = [ln.strip() for ln in fh if ln.strip()]
+    bin_name = next(ln.split('"')[1] for ln in lines if ln.upper().startswith("FILE"))
+    modes = [ln.split()[-1].upper() for ln in lines if ln.upper().startswith("TRACK")]
+    if len(modes) != 1 or modes[0] not in ("MODE1/2352", "MODE1/2048"):
+        return cue_path                        # multi-track / audio: leave as is
+    src = os.path.join(folder, bin_name)
+    iso = os.path.splitext(src)[0] + ".iso"
+    if modes[0] == "MODE1/2048":
+        return src
+    if os.path.isfile(iso) and os.path.getsize(iso) == os.path.getsize(src) // 2352 * 2048:
+        return iso
+    tmp = iso + ".part"
+    total = os.path.getsize(src) // 2352
+    with open(src, "rb") as fi, open(tmp, "wb") as fo:
+        done = 0
+        while True:
+            chunk = fi.read(2352 * 512)
+            if not chunk:
+                break
+            fo.write(b"".join(chunk[i + 16:i + 16 + 2048] for i in range(0, len(chunk), 2352)))
+            done += len(chunk) // 2352
+            if progress:
+                progress(done * 100 // max(total, 1))
+    os.replace(tmp, iso)
+    return iso
+
+
 def save_dir(game):
     d = os.path.join(SAVES_DIR, os.path.basename(game["folder"]))
     os.makedirs(d, exist_ok=True)
@@ -219,7 +251,7 @@ def last_played():
         return None
 
 
-def launch(game):
+def launch(game, progress=None):
     kind = game["type"].lower()
     if kind == "url":
         if not game.get("url"):
@@ -234,7 +266,9 @@ def launch(game):
         exe_path = os.path.join(game["folder"], game.get("exe") or "")
         if not os.path.isfile(exe_path):
             raise RuntimeError(f"Launch file not found:\n{exe_path}")
-        write_ini(game, [os.path.join(os.path.dirname(otvdm), "WINDOWS"), game["folder"]])
+        write_ini(game, [os.path.join(os.path.dirname(otvdm), "WINDOWS"),
+                         os.path.join(os.path.dirname(exe_path), "WINDOWS"),
+                         os.path.dirname(exe_path)])
         subprocess.Popen([otvdm, exe_path], cwd=os.path.dirname(exe_path))
         return
 
@@ -289,6 +323,7 @@ def launch(game):
         sconf = os.path.join(save_dir(game), "savestate.conf")
         extra = {k.lower(): dict(v) for k, v in game.get("dosbox", {}).items()}
         extra.setdefault("dosbox", {}).update({"savefile": state_file(game), "saveremark": "false"})
+        extra.setdefault("dos", {}).setdefault("automount", "false")
         with open(sconf, "w", encoding="utf-8") as fh:
             for section, opts in extra.items():
                 fh.write(f"[{section}]\n")
@@ -299,7 +334,10 @@ def launch(game):
         cmd += ["-conf", os.path.join(folder, game["conf"])]
     cmd += ["-c", f'mount c "{folder}"']
     if game.get("cd"):
-        cmd += ["-c", f'imgmount d "{os.path.join(folder, game["cd"])}" -t iso']
+        cd = os.path.join(folder, game["cd"])
+        if cd.lower().endswith(".cue"):
+            cd = cue_to_iso(cd, progress)
+        cmd += ["-c", f'imgmount d "{cd}" -t iso']
     cmd += ["-c", game.get("drive", "c").lower().rstrip(":") + ":"]
     if sub:
         cmd += ["-c", f"cd \\{sub}"]
@@ -395,16 +433,17 @@ class App(tk.Tk):
 
     # ------------------------------------------------ fonts
     def f(self, size):
-        return (self.pix, size) if self.pix else ("Courier New", size + 3, "bold")
+        """Font in whole pixels (negative size). The pixel font is only crisp at 8/16/24/32 px."""
+        return (self.pix, -size) if self.pix else ("Courier New", -(size + 4), "bold")
 
     def font(self, size):
         if size not in self._fonts:
-            fam, *rest = self.f(size)
-            self._fonts[size] = tkfont.Font(self, family=fam, size=rest[0],
+            fam, px, *rest = self.f(size)
+            self._fonts[size] = tkfont.Font(self, family=fam, size=px,
                                             weight="bold" if "bold" in rest else "normal")
         return self._fonts[size]
 
-    def fit_size(self, text, width, sizes=(8, 7, 6)):
+    def fit_size(self, text, width, sizes=(16, 8)):
         for sz in sizes:
             if self.font(sz).measure(text) <= width:
                 return sz
@@ -474,7 +513,7 @@ class App(tk.Tk):
         cv.create_rectangle(sx0, sy0, sx1, sy1, fill="#1a0f2a", outline=MAGENTA, width=3)
         cv.create_rectangle(sx0 + 5, sy0 + 5, sx1 - 5, sy1 - 5, outline="#7a3a86", width=1)
         self.neon = cv.create_text((sx0 + sx1) // 2, (sy0 + sy1) // 2, text="DYKE NOIR",
-                                   fill="#f0a8f6", font=self.f(13))
+                                   fill="#f0a8f6", font=self.f(16))
 
     def draw_lamp_and_detective(self):
         cv = self.cv
@@ -534,10 +573,10 @@ class App(tk.Tk):
         cv = self.cv
         cv.create_rectangle(20, 22, 520, 120, fill=INK, outline=RED, width=3)
         cv.create_rectangle(26, 28, 514, 114, outline=TEAL, width=1)
-        cv.create_text(44, 64, text="CASE FILES", anchor="w", fill="#4a1f55", font=self.f(26))
-        cv.create_text(40, 60, text="CASE FILES", anchor="w", fill=MAGENTA, font=self.f(26))
+        cv.create_text(44, 64, text="CASE FILES", anchor="w", fill="#4a1f55", font=self.f(32))
+        cv.create_text(40, 60, text="CASE FILES", anchor="w", fill=MAGENTA, font=self.f(32))
         cv.create_text(42, 100, text="QUEER GAMES 1985-1995  //  FOR ALEXA", anchor="w",
-                       fill=TEAL, font=self.f(9))
+                       fill=TEAL, font=self.f(8))
         cv.create_rectangle(0, BANNER_H + 2, W, BANNER_H + 30, fill=NIGHT, width=0)
         self.tag = cv.create_text(20, BANNER_H + 16, text="", anchor="w", fill=PAPER,
                                   font=self.f(8))
@@ -563,7 +602,7 @@ class App(tk.Tk):
         st.theme_use("clam")
         st.layout("Case.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
         st.configure("Case.Treeview", background=NIGHT, fieldbackground=NIGHT,
-                     foreground=PAPER, rowheight=28, borderwidth=0, font=self.f(8))
+                     foreground=PAPER, rowheight=26, borderwidth=0, font=self.f(8))
         st.map("Case.Treeview", background=[("selected", MAGENTA)],
                foreground=[("selected", INK)])
         self.lb = ttk.Treeview(self, style="Case.Treeview", show="tree", selectmode="browse")
@@ -583,14 +622,14 @@ class App(tk.Tk):
         cv.create_rectangle(px0, py0, px1, py1, fill=NIGHT, outline=RED, width=2)
         cv.create_rectangle(px0, py0, px0 + 140, py0 + 20, fill=RED, width=0)
         cv.create_text(px0 + 10, py0 + 10, text="CASE FILE", anchor="w", fill=PAPER,
-                       font=self.f(7))
+                       font=self.f(8))
         self.d_hint = cv.create_text(px0 + 18, py1 - 34, text="", anchor="w", fill=TEAL,
-                                     font=self.f(6), width=px1 - px0 - 240)
+                                     font=self.f(8), width=px1 - px0 - 250)
 
-        bx0, by0, bx1, by1 = px1 - 196, py1 - 54, px1 - 16, py1 - 14
+        bx0, by0, bx1, by1 = px1 - 224, py1 - 54, px1 - 16, py1 - 14
         self.btn = cv.create_rectangle(bx0, by0, bx1, by1, fill=MAGENTA, outline=PAPER, width=2)
         self.btn_t = cv.create_text((bx0 + bx1) // 2, (by0 + by1) // 2, text="> OPEN CASE",
-                                    fill=INK, font=self.f(9))
+                                    fill=INK, font=self.f(16))
         for item in (self.btn, self.btn_t):
             cv.tag_bind(item, "<Button-1>", lambda _: self.play())
             cv.tag_bind(item, "<Enter>", lambda _: (cv.itemconfig(self.btn, fill=TEAL),
@@ -598,7 +637,7 @@ class App(tk.Tk):
             cv.tag_bind(item, "<Leave>", lambda _: (cv.itemconfig(self.btn, fill=MAGENTA),
                                                     cv.config(cursor="")))
 
-        self.status = cv.create_text(20, H - 14, text="", anchor="w", fill=FOG, font=self.f(6))
+        self.status = cv.create_text(20, H - 14, text="", anchor="w", fill=FOG, font=self.f(8))
 
     # ------------------------------------------------ animation
     def animate(self):
@@ -636,7 +675,7 @@ class App(tk.Tk):
     def type_tagline(self, n=0):
         text = self.tag_order[self.tag_i % len(self.tag_order)]
         if n == 0:
-            self.cv.itemconfig(self.tag, font=self.f(self.fit_size(text, W - 70)))
+            self.cv.itemconfig(self.tag, font=self.f(8))
         self.cv.itemconfig(self.tag, text=text[:n])
         x1, y0, x2, y1 = self.cv.bbox(self.tag) or (20, 0, 20, 0)
         self.cv.coords(self.cursor, x2 + 4, BANNER_H + 10, x2 + 11, BANNER_H + 22)
@@ -700,7 +739,7 @@ class App(tk.Tk):
             cv.itemconfig(self.d_hint, text="")
             title = "NO SUSPECTS" if not self.games else "NO MATCH"
             cv.create_text(x, py0 + 38, text=title, anchor="nw", fill=MAGENTA,
-                           font=self.f(11), tags="detail")
+                           font=self.f(16), tags="detail")
             if not self.games:
                 self.draw_block(x, py0 + 66, self.wrap(f"Put each game in its own folder in: {GAMES_DIR}", 7, width),
                                 7, PAPER, 14)
@@ -732,14 +771,14 @@ class App(tk.Tk):
             hint = "Use the game's own save menu."
         cv.itemconfig(self.d_hint, text=hint)
 
-        tsize = self.fit_size(g["name"].upper(), width, (11, 10, 9, 8))
+        tsize = self.fit_size(g["name"].upper(), width, (16, 8))
         y = py0 + 38
         cv.create_text(x, y, text=g["name"].upper(), anchor="nw", fill=MAGENTA,
                        font=self.f(tsize), tags="detail")
         y += 26
 
         # pick the largest text size where everything fits above the button
-        for size, step in ((8, 16), (7, 14), (6, 12)):
+        for size, step in ((8, 16), (8, 13), (8, 11)):
             notes = self.wrap(g.get("notes", ""), size, width) if g.get("notes") else []
             trivia = self.wrap(g.get("trivia", ""), size, width) if g.get("trivia") else []
             need = len(fields) * step + (len(notes) * step + 6 if notes else 0) \
@@ -763,14 +802,33 @@ class App(tk.Tk):
 
     def play(self):
         g = self.selected()
-        if not g:
+        if not g or getattr(self, "busy", False):
             return
-        try:
-            launch(g)
-            remember_last(g)
-            self.cv.itemconfig(self.status, text=f"OPENING CASE: {g['name'].upper()} ...")
-        except Exception as e:
-            messagebox.showerror("Dead end, detective", str(e))
+        self.busy = True
+        self.cv.itemconfig(self.status, text=f"OPENING CASE: {g['name'].upper()} ...")
+
+        def progress(pct):
+            self.after(0, lambda: self.cv.itemconfig(
+                self.status, text=f"PREPARING CD IMAGE (FIRST TIME ONLY): {pct}%"))
+
+        def work():
+            err = None
+            try:
+                launch(g, progress)
+                remember_last(g)
+            except Exception as e:
+                err = str(e)
+
+            def done():
+                self.busy = False
+                if err:
+                    messagebox.showerror("Dead end, detective", err)
+                else:
+                    self.cv.itemconfig(self.status, text=f"CASE OPENED: {g['name'].upper()}")
+            self.after(0, done)
+
+        import threading
+        threading.Thread(target=work, daemon=True).start()
 
 
 if __name__ == "__main__":
